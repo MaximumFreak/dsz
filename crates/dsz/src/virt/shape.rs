@@ -66,17 +66,16 @@ pub(crate) fn reach(reach: &StickReach, x: u8, y: u8) -> (u8, u8) {
 }
 
 /// The curve's zones as 0..=1 of full deflection: `(inner, outer)`.
-fn zones(c: &CurveDeadzone) -> (f32, f32) {
+pub(crate) fn zones(c: &CurveDeadzone) -> (f32, f32) {
     let inner = (c.inner / 100.0).clamp(0.0, 0.9);
     (inner, (c.outer / 100.0).clamp(inner + 0.05, 1.0))
 }
 
-/// Where a stick sits on the Curve deadzone's graph: 0 inside the inner
-/// zone, 1 at the outer edge and past it. For the editor's live dot.
-pub(crate) fn curve_input(dz: &StickDeadzone, x: u8, y: u8) -> f32 {
+/// How far a stick is pushed, 0..=1 of full deflection after reach: the
+/// x of the Curve deadzone's graph. For the editor's live dot.
+pub(crate) fn stick_travel(dz: &StickDeadzone, x: u8, y: u8) -> f32 {
     let (x, y) = reach(&dz.reach, x, y);
-    let (inner, outer) = zones(&dz.curve);
-    ((axis(x).hypot(axis(y)) - inner) / (outer - inner)).clamp(0.0, 1.0)
+    axis(x).hypot(axis(y)).min(1.0)
 }
 
 /// A cubic Bezier from (0, 0) to (1, 1) with control points `p`, as y for a
@@ -155,9 +154,25 @@ fn curve(dz: &StickDeadzone, x: u8, y: u8) -> (u8, u8) {
     let c = &dz.curve;
     let (fx, fy) = (axis(x), axis(y));
     let mag = fx.hypot(fy);
+    if mag <= zones(c).0 {
+        return (128, 128);
+    }
+    let out = curve_output(c, mag);
+    let (mut ux, mut uy) = (fx / mag, fy / mag);
+    if c.square_corners {
+        let m = ux.abs().max(uy.abs());
+        ux /= m;
+        uy /= m;
+    }
+    (byte(ux * out), byte(uy * out))
+}
+
+/// The Curve deadzone's output for a stick `mag` of full deflection, before
+/// square corners: what its graph draws.
+pub(crate) fn curve_output(c: &CurveDeadzone, mag: f32) -> f32 {
     let (inner, outer) = zones(c);
     if mag <= inner {
-        return (128, 128);
+        return 0.0;
     }
     // 0 at the inner edge, 1 at the outer edge.
     let mut t = ((mag - inner) / (outer - inner)).min(1.0);
@@ -179,14 +194,7 @@ fn curve(dz: &StickDeadzone, x: u8, y: u8) -> (u8, u8) {
         // Anti-dead zone: output starts at `lift` just past the inner zone.
         t = lift + (1.0 - lift) * t;
     }
-    let out = t * (c.max_output / 100.0).clamp(0.0, 1.0);
-    let (mut ux, mut uy) = (fx / mag, fy / mag);
-    if c.square_corners {
-        let m = ux.abs().max(uy.abs());
-        ux /= m;
-        uy /= m;
-    }
-    (byte(ux * out), byte(uy * out))
+    t * (c.max_output / 100.0).clamp(0.0, 1.0)
 }
 
 /// Trigger range in percent of the pull, `[start, end]`: the span between
@@ -536,9 +544,11 @@ mod tests {
         let lifted = axis(stick(&dz, x, 128).0);
         let want = (0.2 + 0.8 * bezier(BezierPoints::GLIDE, t)) * 0.8;
         assert!((lifted - want).abs() < 0.01, "{lifted} {want}");
-        assert!((curve_input(&dz, x, 128) - t).abs() < 1e-6);
-        assert_eq!(curve_input(&dz, 128, 128), 0.0);
-        assert_eq!(curve_input(&dz, 255, 255), 1.0);
+        assert!((stick_travel(&dz, x, 128) - axis(x).hypot(axis(128))).abs() < 1e-6);
+        assert!((curve_output(&dz.curve, axis(x).hypot(axis(128))) - want).abs() < 1e-6);
+        assert!(stick_travel(&dz, 128, 128) < 0.01);
+        assert_eq!(curve_output(&dz.curve, 0.05), 0.0);
+        assert_eq!(stick_travel(&dz, 255, 255), 1.0);
     }
 
     #[test]
