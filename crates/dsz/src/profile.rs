@@ -1038,11 +1038,12 @@ impl BezierPoints {
 
 /// Ready-made Bezier curves. The names are English here and translated in
 /// the UI.
-pub const BEZIER_PRESETS: [(&str, BezierPoints); 9] = [
+pub const BEZIER_PRESETS: [(&str, BezierPoints); 10] = [
     ("Linear", BezierPoints::LINEAR),
     // Glide: the curves of the owner's Weighty Aim (Kabosune/portable-mods).
     ("Glide Precise", BezierPoints::new(0.40, 0.16, 0.70, 0.40)),
     ("Glide", BezierPoints::GLIDE),
+    ("Glide Balanced", BezierPoints::new(0.20, 0.07, 0.84, 0.64)),
     ("Glide Responsive", BezierPoints::new(0.25, 0.15, 0.70, 0.60)),
     // The numbers of DS4Windows' Bezier presets (schmaldeo/DS4Windows).
     ("Enhanced Precision", BezierPoints::new(0.70, 0.28, 1.00, 1.00)),

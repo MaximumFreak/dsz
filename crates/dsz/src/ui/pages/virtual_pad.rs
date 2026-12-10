@@ -26,6 +26,7 @@ fn preset_name(name: &'static str) -> &'static str {
         "Linear" => crate::i18n::tr("Linear"),
         "Glide Precise" => crate::i18n::tr("Glide Precise"),
         "Glide" => crate::i18n::tr("Glide"),
+        "Glide Balanced" => crate::i18n::tr("Glide Balanced"),
         "Glide Responsive" => crate::i18n::tr("Glide Responsive"),
         "Enhanced Precision" => crate::i18n::tr("Enhanced Precision"),
         "Ease-in Quadratic" => crate::i18n::tr("Ease-in Quadratic"),
@@ -71,10 +72,10 @@ fn curve_picker(ui: &mut egui::Ui, id: &str, c: &mut CurveDeadzone) {
                 let bezier = c.kind == CurveKind::Bezier;
                 for (i, (name, p)) in BEZIER_PRESETS.into_iter().enumerate() {
                     // Linear, then Glide, then DS4Windows' presets.
-                    if i == 1 || i == 4 {
+                    if i == 1 || i == 5 {
                         ui.separator();
                     }
-                    if i == 4 {
+                    if i == 5 {
                         ui.label(RichText::new("DS4Windows").size(11.5).color(FAINT));
                     }
                     if ui.selectable_label(bezier && c.slot == 0 && same_points(p, c.bezier), preset_name(name)).clicked() {

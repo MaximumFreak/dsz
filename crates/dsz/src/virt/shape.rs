@@ -512,6 +512,18 @@ mod tests {
             let got = bezier(find("Glide"), x);
             assert!((got - y).abs() <= 0.005, "{x}: {got} vs {y}");
         }
+        // Glide Balanced: Weighty Aim's Balanced feel with a live start and
+        // no spike at the edge.
+        let balanced = find("Glide Balanced");
+        assert_eq!(balanced, BezierPoints::new(0.20, 0.07, 0.84, 0.64));
+        for (x, y) in [(0.10, 0.052), (0.30, 0.200), (0.50, 0.377), (0.70, 0.581), (0.90, 0.828)] {
+            let got = bezier(balanced, x);
+            assert!((got - y).abs() <= 0.005, "{x}: {got} vs {y}");
+        }
+        let [start, end, _] = bezier_slopes(balanced);
+        assert!((start - 0.35).abs() < 1e-4 && (end - 2.25).abs() < 1e-4, "{start} {end}");
+        // Clear of the editor's warnings: a dead start or a steep edge.
+        assert!(start >= 0.2 && end <= 2.6 && balanced.x2 < 1.0);
         let [start, end, peak] = bezier_slopes(find("Glide"));
         assert!((start - 0.4).abs() < 1e-5 && (end - 55.0 / 30.0).abs() < 1e-5, "{start} {end}");
         assert!(peak >= end && peak < 2.0, "{peak}");
