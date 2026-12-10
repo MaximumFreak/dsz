@@ -964,6 +964,18 @@ pub struct CurveDeadzone {
     pub square_corners: bool,
     /// Largest output, percent.
     pub max_output: f32,
+    /// What shapes the rescaled stick: the `response` slider or `bezier`.
+    pub kind: CurveKind,
+    /// The Bezier curve in use when `kind` is `Bezier`.
+    pub bezier: BezierPoints,
+    /// The user's own curves, Custom 1 to 3.
+    pub custom: [BezierPoints; 3],
+    /// 1..=3 while a custom slot is picked, so edits are saved to it; 0
+    /// otherwise.
+    pub slot: u8,
+    /// The custom slot, 0..=2, that editing a preset saves to: the last
+    /// one picked.
+    pub last_slot: u8,
 }
 
 impl Default for CurveDeadzone {
@@ -975,9 +987,71 @@ impl Default for CurveDeadzone {
             lift: 0.0,
             square_corners: true,
             max_output: 100.0,
+            kind: CurveKind::Response,
+            bezier: BezierPoints::GLIDE,
+            custom: [BezierPoints::GLIDE; 3],
+            slot: 0,
+            last_slot: 0,
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CurveKind {
+    /// The single `response` slider.
+    #[default]
+    Response,
+    /// A cubic Bezier from (0, 0) to (1, 1) through two control points.
+    Bezier,
+}
+
+/// The two control points of a cubic Bezier from (0, 0) to (1, 1): x is the
+/// stick past the inner zone, y the output, both 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BezierPoints {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
+
+impl Default for BezierPoints {
+    fn default() -> Self {
+        BezierPoints::GLIDE
+    }
+}
+
+impl BezierPoints {
+    pub const fn new(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+        BezierPoints { x1, y1, x2, y2 }
+    }
+    pub const LINEAR: Self = Self::new(0.0, 0.0, 1.0, 1.0);
+    pub const GLIDE: Self = Self::new(0.30, 0.12, 0.70, 0.45);
+
+    /// Every point inside 0..=1; a NaN reads as the linear curve's point.
+    pub fn clamped(self) -> Self {
+        let c = |v: f32, d: f32| if v.is_nan() { d } else { v.clamp(0.0, 1.0) };
+        Self::new(c(self.x1, 0.0), c(self.y1, 0.0), c(self.x2, 1.0), c(self.y2, 1.0))
+    }
+}
+
+/// Ready-made Bezier curves. The names are English here and translated in
+/// the UI.
+pub const BEZIER_PRESETS: [(&str, BezierPoints); 10] = [
+    ("Linear", BezierPoints::LINEAR),
+    // Glide: the curves of the owner's Weighty Aim (Kabosune/portable-mods).
+    ("Glide Precise", BezierPoints::new(0.40, 0.16, 0.70, 0.40)),
+    ("Glide", BezierPoints::GLIDE),
+    ("Glide Balanced", BezierPoints::new(0.20, 0.07, 0.84, 0.64)),
+    ("Glide Responsive", BezierPoints::new(0.25, 0.15, 0.70, 0.60)),
+    // The numbers of DS4Windows' Bezier presets (schmaldeo/DS4Windows).
+    ("Enhanced Precision", BezierPoints::new(0.70, 0.28, 1.00, 1.00)),
+    ("Ease-in Quadratic", BezierPoints::new(0.55, 0.09, 0.68, 0.53)),
+    ("Ease-in Cubic", BezierPoints::new(0.74, 0.12, 0.64, 0.29)),
+    ("Ease-out Quadratic", BezierPoints::new(0.00, 0.00, 0.41, 0.96)),
+    ("Ease-out Cubic", BezierPoints::new(0.08, 0.22, 0.22, 0.91)),
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1665,6 +1739,27 @@ mod tests {
         p.virtual_out.right_deadzone.reach.gains[0] = 75.5;
         let q: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(p, q);
+    }
+
+    #[test]
+    fn bezier_curves_default_off_and_round_trip() {
+        // Curve settings saved before Bezier curves keep the response slider.
+        let old: StickDeadzone =
+            serde_json::from_str(r#"{"shape":"Curve","curve":{"inner":10.0,"response":-2.5}}"#).unwrap();
+        assert_eq!(old.curve.kind, CurveKind::Response);
+        assert_eq!(old.curve.response, -2.5);
+        assert_eq!(old.curve.slot, 0);
+        let mut p = Profile::default();
+        let c = &mut p.virtual_out.right_deadzone.curve;
+        c.kind = CurveKind::Bezier;
+        c.bezier = BezierPoints::new(0.25, 0.15, 0.7, 0.6);
+        c.custom[2] = BezierPoints::new(0.1, 0.2, 0.3, 0.4);
+        c.slot = 3;
+        let q: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, q);
+        let partial: BezierPoints = serde_json::from_str(r#"{"x1":0.5}"#).unwrap();
+        assert_eq!(partial, BezierPoints { x1: 0.5, ..BezierPoints::GLIDE });
+        assert_eq!(BezierPoints::new(f32::NAN, -1.0, 2.0, 0.5).clamped(), BezierPoints::new(0.0, 0.0, 1.0, 0.5));
     }
 
     #[test]
