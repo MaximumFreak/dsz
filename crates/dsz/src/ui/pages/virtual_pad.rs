@@ -21,7 +21,161 @@ pub struct DriverInfo {
     usbip_blocked: Option<String>,
 }
 
-fn deadzone_editor(ui: &mut egui::Ui, id: &str, dz: &mut StickDeadzone) {
+fn preset_name(name: &'static str) -> &'static str {
+    match name {
+        "Linear" => crate::i18n::tr("Linear"),
+        "Glide Precise" => crate::i18n::tr("Glide Precise"),
+        "Glide" => crate::i18n::tr("Glide"),
+        "Glide Responsive" => crate::i18n::tr("Glide Responsive"),
+        "Enhanced Precision" => crate::i18n::tr("Enhanced Precision"),
+        "Ease-in Quadratic" => crate::i18n::tr("Ease-in Quadratic"),
+        "Ease-in Cubic" => crate::i18n::tr("Ease-in Cubic"),
+        "Ease-out Quadratic" => crate::i18n::tr("Ease-out Quadratic"),
+        "Ease-out Cubic" => crate::i18n::tr("Ease-out Cubic"),
+        _ => name,
+    }
+}
+
+fn custom_name(slot: u8) -> String {
+    crate::localized_format!("Custom {}", "Personalizado {}", "Personalizado {}", "自定义 {}", slot)
+}
+
+/// The Bezier curve of a Curve deadzone: preset, graph with draggable
+/// control points, the points as numbers, and how quick the curve is.
+/// `live` is where the stick is now, 0..=1 along the graph.
+fn bezier_editor(ui: &mut egui::Ui, id: &str, c: &mut CurveDeadzone, live: Option<f32>) {
+    use egui::{pos2, vec2, Rect, Sense, Shape, Stroke, StrokeKind};
+    let same = |a: BezierPoints, b: BezierPoints| {
+        (a.x1 - b.x1).abs() < 1e-4 && (a.y1 - b.y1).abs() < 1e-4
+            && (a.x2 - b.x2).abs() < 1e-4 && (a.y2 - b.y2).abs() < 1e-4
+    };
+    c.bezier = c.bezier.clamped();
+    let selected = if (1..=3).contains(&c.slot) {
+        custom_name(c.slot)
+    } else {
+        BEZIER_PRESETS
+            .iter()
+            .find(|(_, p)| same(*p, c.bezier))
+            .map(|(name, _)| preset_name(name).to_string())
+            .unwrap_or_else(|| crate::i18n::tr("Custom").to_string())
+    };
+    row(ui, crate::i18n::tr("Preset"), crate::i18n::tr("Editing a point saves it to a custom slot"), |ui| {
+        egui::ComboBox::from_id_salt((id, "bezier-preset"))
+            .width(170.0)
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for (name, p) in BEZIER_PRESETS {
+                    if ui.selectable_label(c.slot == 0 && same(p, c.bezier), preset_name(name)).clicked() {
+                        (c.bezier, c.slot) = (p, 0);
+                    }
+                }
+                ui.separator();
+                for slot in 1..=3u8 {
+                    if ui.selectable_label(c.slot == slot, custom_name(slot)).clicked() {
+                        (c.slot, c.last_slot) = (slot, slot - 1);
+                        c.bezier = c.custom[slot as usize - 1].clamped();
+                    }
+                }
+            });
+    });
+
+    let before = c.bezier;
+    ui.horizontal(|ui| {
+        let side = (ui.available_width() * 0.5).clamp(150.0, 220.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+        let rect = rect.shrink(8.0);
+        let at = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.bottom() - y * rect.height());
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, R_CTRL, FIELD);
+        for i in 1..4 {
+            let f = i as f32 / 4.0;
+            let grid = Stroke::new(1.0_f32, with_alpha(BORDER, 160));
+            painter.line_segment([at(f, 0.0), at(f, 1.0)], grid);
+            painter.line_segment([at(0.0, f), at(1.0, f)], grid);
+        }
+        painter.rect_stroke(rect, R_CTRL, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+        painter.extend(Shape::dashed_line(&[at(0.0, 0.0), at(1.0, 1.0)], Stroke::new(1.0_f32, FAINT), 4.0, 4.0));
+        let b = c.bezier;
+        let arm = Stroke::new(1.0_f32, with_alpha(VIOLET, 170));
+        painter.line_segment([at(0.0, 0.0), at(b.x1, b.y1)], arm);
+        painter.line_segment([at(1.0, 1.0), at(b.x2, b.y2)], arm);
+        let line: Vec<_> = (0..=64)
+            .map(|i| {
+                let x = i as f32 / 64.0;
+                at(x, virt::shape::bezier(b, x))
+            })
+            .collect();
+        painter.add(Shape::line(line, Stroke::new(2.0_f32, ACCENT)));
+        if let Some(t) = live {
+            painter.circle_filled(at(t, virt::shape::bezier(b, t)), 4.5, GOOD);
+        }
+        for (k, (x, y)) in [(b.x1, b.y1), (b.x2, b.y2)].into_iter().enumerate() {
+            let handle = Rect::from_center_size(at(x, y), vec2(18.0, 18.0));
+            let r = ui.interact(handle, ui.id().with((id, "bezier-point", k)), Sense::drag());
+            if r.dragged() {
+                if let Some(pos) = r.interact_pointer_pos() {
+                    let snap = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+                    let x = snap((pos.x - rect.left()) / rect.width());
+                    let y = snap((rect.bottom() - pos.y) / rect.height());
+                    if k == 0 {
+                        (c.bezier.x1, c.bezier.y1) = (x, y);
+                    } else {
+                        (c.bezier.x2, c.bezier.y2) = (x, y);
+                    }
+                }
+            }
+            if r.hovered() || r.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            let hot = r.hovered() || r.dragged();
+            painter.circle(at(x, y), if hot { 7.0 } else { 6.0 }, VIOLET, Stroke::new(1.5_f32, TEXT));
+        }
+
+        ui.vertical(|ui| {
+            let field = |ui: &mut egui::Ui, v: &mut f32| {
+                ui.add(egui::DragValue::new(v).range(0.0..=1.0).speed(0.01).fixed_decimals(2));
+            };
+            for (label, x, y) in [
+                (crate::i18n::tr("Point 1"), &mut c.bezier.x1, &mut c.bezier.y1),
+                (crate::i18n::tr("Point 2"), &mut c.bezier.x2, &mut c.bezier.y2),
+            ] {
+                ui.label(RichText::new(label).color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.label("x");
+                    field(ui, x);
+                    ui.label("y");
+                    field(ui, y);
+                });
+            }
+            ui.add_space(4.0);
+            let [start, end, peak] = virt::shape::bezier_slopes(c.bezier);
+            let quick = |v: f32| if v < 10.0 { format!("{v:.2}×") } else { ">10×".to_string() };
+            ui.label(RichText::new(crate::i18n::tr("Sensitivity")).color(MUTED));
+            muted(ui, &crate::localized_format!(
+                "start {}, end {}, peak {}", "início {}, fim {}, pico {}", "inicio {}, final {}, pico {}", "起始 {}，末端 {}，峰值 {}",
+                quick(start), quick(end), quick(peak)
+            ));
+            if start < 0.2 {
+                note(ui, crate::i18n::tr("The first part of the stick's travel will feel dead."), WARN);
+            }
+            if end > 2.6 || c.bezier.x2 >= 1.0 {
+                note(ui, crate::i18n::tr("Steep at the rim, which makes small shakes there bigger."), WARN);
+            }
+        });
+    });
+    c.bezier = c.bezier.clamped();
+    if !same(c.bezier, before) {
+        // Like Weighty Aim: editing a preset turns it into the last custom
+        // slot picked.
+        if !(1..=3).contains(&c.slot) {
+            c.slot = c.last_slot.min(2) + 1;
+        }
+        c.last_slot = c.slot - 1;
+        c.custom[c.slot as usize - 1] = c.bezier;
+    }
+}
+
+fn deadzone_editor(ui: &mut egui::Ui, id: &str, dz: &mut StickDeadzone, live: Option<(u8, u8)>) {
     row(ui, crate::i18n::tr("Deadzone"), "", |ui| {
         egui::ComboBox::from_id_salt((id, "shape"))
             .width(130.0)
@@ -43,17 +197,37 @@ fn deadzone_editor(ui: &mut egui::Ui, id: &str, dz: &mut StickDeadzone) {
             slider_row(ui, crate::i18n::tr("Size"), crate::i18n::tr("Of full deflection"), &mut dz.size, 0..=60, "%");
         }
         DeadzoneShape::Curve => {
+            let live = live.map(|(x, y)| virt::shape::curve_input(dz, x, y));
             let c = &mut dz.curve;
             slider_row(ui, crate::i18n::tr("Inner zone"), crate::i18n::tr("Reads centered inside this"), &mut c.inner, 0.0..=40.0, "%");
             slider_row(ui, crate::i18n::tr("Outer zone"), crate::i18n::tr("Reads full past this"), &mut c.outer, 50.0..=100.0, "%");
-            slider_row(
-                ui,
-                crate::i18n::tr("Response"),
-                crate::i18n::tr("Below 0 is gentler near center, above 0 is quicker"),
-                &mut c.response,
-                -6.0..=6.0,
-                "",
-            );
+            row(ui, crate::i18n::tr("Curve type"), "", |ui| {
+                let name = |k: CurveKind| match k {
+                    CurveKind::Response => crate::i18n::tr("Response"),
+                    CurveKind::Bezier => crate::i18n::tr("Bezier"),
+                };
+                egui::ComboBox::from_id_salt((id, "curve-kind"))
+                    .width(130.0)
+                    .selected_text(name(c.kind))
+                    .show_ui(ui, |ui| {
+                        for k in [CurveKind::Response, CurveKind::Bezier] {
+                            ui.selectable_value(&mut c.kind, k, name(k));
+                        }
+                    });
+            });
+            match c.kind {
+                CurveKind::Response => {
+                    slider_row(
+                        ui,
+                        crate::i18n::tr("Response"),
+                        crate::i18n::tr("Below 0 is gentler near center, above 0 is quicker"),
+                        &mut c.response,
+                        -6.0..=6.0,
+                        "",
+                    );
+                }
+                CurveKind::Bezier => bezier_editor(ui, id, c, live),
+            }
             slider_row(
                 ui,
                 crate::i18n::tr("Lift"),
@@ -544,15 +718,23 @@ impl App {
                     crate::i18n::tr("Applied to what the game sees"),
                     |ui| {
                         let vo = &mut p.virtual_out;
+                        let mut sticks = dev.map(|d| {
+                            let i = d.snapshot().input;
+                            [(i.lx, i.ly), (i.rx, i.ry)]
+                        });
+                        // Debug snapshots (DSZ_DEMO) show the sticks off center.
+                        if cfg!(debug_assertions) && std::env::var_os("DSZ_DEMO").is_some() {
+                            sticks = Some([(60, 90), (214, 92)]);
+                        }
                         ui.label(RichText::new(crate::i18n::tr("Left stick")).strong());
-                        deadzone_editor(ui, "dz-left", &mut vo.left_deadzone);
+                        deadzone_editor(ui, "dz-left", &mut vo.left_deadzone, sticks.map(|s| s[0]));
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut vo.invert[0], crate::i18n::tr("Invert X"));
                             ui.checkbox(&mut vo.invert[1], crate::i18n::tr("Invert Y"));
                         });
                         ui.add_space(6.0);
                         ui.label(RichText::new(crate::i18n::tr("Right stick")).strong());
-                        deadzone_editor(ui, "dz-right", &mut vo.right_deadzone);
+                        deadzone_editor(ui, "dz-right", &mut vo.right_deadzone, sticks.map(|s| s[1]));
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut vo.invert[2], crate::i18n::tr("Invert X"));
                             ui.checkbox(&mut vo.invert[3], crate::i18n::tr("Invert Y"));
