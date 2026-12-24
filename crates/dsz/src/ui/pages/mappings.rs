@@ -474,7 +474,7 @@ impl App {
                                 &[
                                     (HoldStyle::Hold, crate::i18n::tr("Hold")),
                                     (HoldStyle::Tap, crate::i18n::tr("Tap")),
-                                    (HoldStyle::Turbo, "Turbo"),
+                                    (HoldStyle::Turbo, crate::i18n::tr("Turbo")),
                                     (HoldStyle::Toggle, crate::i18n::tr("Toggle")),
                                 ],
                             );
@@ -493,7 +493,7 @@ impl App {
                             }
                             Gesture::DoubleTap => {
                                 fit(ui, 260.0);
-                                ui.add(egui::Slider::new(&mut m.double_ms, 120..=800).suffix(" ms").text("window"));
+                                ui.add(egui::Slider::new(&mut m.double_ms, 120..=800).suffix(" ms").text(crate::i18n::tr("window")));
                             }
                             _ => {}
                         }
